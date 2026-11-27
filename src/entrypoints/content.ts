@@ -45,6 +45,7 @@ class ContentAgent {
   private sent = new Set<string>();
   private thumbed = new Map<string, number>();
   private flushTimer?: ReturnType<typeof setTimeout>;
+  private scannedScripts = new WeakMap<HTMLScriptElement, string>();
   private metaSent = false;
   private recorder: RecorderRelay | null = null;
   private mseSeen = false;
@@ -150,6 +151,15 @@ class ContentAgent {
   }
 
   private scan() {
+    for (const script of document.querySelectorAll<HTMLScriptElement>('script:not([src])')) {
+      const config = script.textContent;
+      if (!config || config.length > 3_000_000 || this.scannedScripts.get(script) === config) continue;
+      this.scannedScripts.set(script, config);
+      for (const url of extractMediaUrls(config, document.baseURI)) {
+        const media = classify(url);
+        if (media && 'kind' in media) this.queue({ url, ...media, source: 'json' });
+      }
+    }
     const media = collectMedia(document);
     for (const el of media) this.inspectElement(el);
   }
@@ -163,14 +173,14 @@ class ContentAgent {
   }
 
   private inspectElement(el: HTMLMediaElement) {
-    const srcs = new Set<string>();
-    if (el.currentSrc) srcs.add(el.currentSrc);
-    if (el.src) srcs.add(el.src);
-    el.querySelectorAll('source[src]').forEach((s) => srcs.add((s as HTMLSourceElement).src));
+    const srcs = new Map<string, string>();
+    if (el.currentSrc) srcs.set(el.currentSrc, '');
+    if (el.src) srcs.set(el.src, '');
+    el.querySelectorAll<HTMLSourceElement>('source[src]').forEach((source) => srcs.set(source.src, source.type));
     const isVideo = el instanceof HTMLVideoElement;
-    for (const src of srcs) {
+    for (const [src, mime] of srcs) {
       if (!/^https?:/i.test(src)) continue;
-      const c = classify(src, (el.querySelector(`source[src="${CSS.escape(src)}"]`) as HTMLSourceElement | null)?.type);
+      const c = classify(src, mime);
       const kind = c && 'kind' in c ? c.kind : 'direct';
       if (c && 'segment' in c) continue;
       this.queue({

@@ -125,8 +125,9 @@ export const isClearKey = (k?: HlsKey) =>
   !k || k.method === 'NONE' || (k.method === 'AES-128' && (!k.keyFormat || k.keyFormat === 'identity'));
 
 export function parseHls(text: string, baseUrl: string): HlsPlaylist {
-  const lines = text.split(/\r?\n/);
-  const isMaster = lines.some((l) => l.startsWith('#EXT-X-STREAM-INF'));
+  const lines = text.trim().split(/\r?\n/);
+  if (lines[0]?.trim() !== '#EXTM3U') throw new Error('The server did not return an HLS playlist.');
+  const isMaster = lines.some((line) => line.trimStart().startsWith('#EXT-X-STREAM-INF:'));
   return isMaster ? parseMaster(lines, baseUrl) : parseMedia(lines, baseUrl);
 }
 

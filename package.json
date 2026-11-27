@@ -2,7 +2,7 @@
   "name": "grabbit",
   "description": "Grab any web video in the best quality \u2014 blazing-fast parallel downloads for HLS, DASH and direct media.",
   "private": true,
-  "version": "1.0.0",
+  "version": "1.1.1",
   "type": "module",
   "scripts": {
     "dev": "wxt",

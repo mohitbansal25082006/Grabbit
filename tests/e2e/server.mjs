@@ -1,10 +1,11 @@
 // Tiny media server for E2E tests: Range support, a Referer-protected path, a throttled path
 // and synthetic "player" pages.
+import { fileURLToPath } from 'node:url';
 import { createServer } from 'node:http';
 import { createReadStream, statSync, existsSync } from 'node:fs';
 import { extname, join, normalize } from 'node:path';
 
-const MEDIA = new URL('../fixtures/media/', import.meta.url).pathname;
+const MEDIA = fileURLToPath(new URL('../fixtures/media/', import.meta.url));
 const TYPES = {
   '.m3u8': 'application/vnd.apple.mpegurl',
   '.mpd': 'application/dash+xml',
@@ -39,9 +40,18 @@ const PAGES = {
   'demo-city': () =>
     page('Neon Nights — City Walk 1080p', `<video src="/media/direct.mp4" preload="none" controls muted poster="/poster/city.svg"></video>`, '<meta property="og:image" content="/poster/city.svg">'),
   'demo-embed': () => page('Mountain Stories — Live Session', `<iframe src="/page/mseav.html" width="760" height="440" style="border:0" allow="autoplay"></iframe>`, '<meta property="og:image" content="/poster/aurora.svg">'),
+  configured: () => page('Configured player', '<iframe src="/page/player-config.html"></iframe>'),
+  'player-config': () => page('Player configuration', '<script type="application/json">{"sources":["../media/direct.mp4?first=a%2Fb\\u0026second=c"]}</script>'),
   direct: () => page('Aurora Over The Fjords', `<video src="/media/direct.mp4" controls muted autoplay loop playsinline></video>`),
   webm: () => page('Neon City Walk', `<video src="/media/direct.webm" controls muted autoplay loop></video>`),
   hls: () => page('Mountain Timelapse (HLS)', `<video controls muted poster="/poster.svg"></video><script>fetch('/protected/hls-ts/master.m3u8').then(r=>r.text())</script>`),
+  typed: () => page('Typed source', '<video preload="none"><source src="../media/hls-ts/playlist" type="application/vnd.apple.mpegurl"></video>'),
+  opaque: () => page('Opaque stream', `<script>
+    const xhr = new XMLHttpRequest();
+    xhr.open('GET', '/media/hls-ts/playlist');
+    xhr.responseType = 'arraybuffer';
+    xhr.send();
+  </script>`),
   aes: () => page('Encrypted Stream Test', `<video controls muted></video><script>fetch('/media/hls-aes/index.m3u8')</script>`),
   fmp4: () => page('Ocean Waves 720p', `<video controls muted></video><script>fetch('/api/stream.json').then(r=>r.json())</script>`),
   dash: () => page('City Lights (DASH)', `<video controls muted></video><script>fetch('/media/dash/manifest.mpd')</script>`),
@@ -138,10 +148,11 @@ export function startServer(port = 0) {
         return res.end('missing referer');
       }
     }
-    const file = normalize(join(MEDIA, decodeURIComponent(path.slice(prefix.length))));
+    const opaque = path === '/media/hls-ts/playlist';
+    const file = normalize(join(MEDIA, opaque ? 'hls-ts/master.m3u8' : decodeURIComponent(path.slice(prefix.length))));
     if (!file.startsWith(MEDIA) || !existsSync(file)) return res.writeHead(404).end();
     const size = statSync(file).size;
-    const type = TYPES[extname(file)] || 'application/octet-stream';
+    const type = (!opaque && TYPES[extname(file)]) || 'application/octet-stream';
     const headers = { 'content-type': type, 'accept-ranges': 'bytes', 'access-control-allow-origin': '*', 'cache-control': 'no-store' };
     let start = 0;
     let end = size - 1;

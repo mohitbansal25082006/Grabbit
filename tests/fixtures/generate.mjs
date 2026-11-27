@@ -1,16 +1,17 @@
 // Generate real media fixtures for end-to-end tests (requires ffmpeg: $FFMPEG or on PATH).
+import { fileURLToPath } from 'node:url';
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { randomBytes } from 'node:crypto';
 
 const FF = process.env.FFMPEG || ['/tmp/claude-0/ff/ffmpeg'].find(existsSync) || 'ffmpeg';
-const OUT = new URL('./media/', import.meta.url).pathname;
+const OUT = fileURLToPath(new URL('./media/', import.meta.url));
 const D = 20; // seconds
 rmSync(OUT, { recursive: true, force: true });
 mkdirSync(OUT, { recursive: true });
 
-const ff = (...args) => execFileSync(FF, ['-hide_banner', '-loglevel', 'error', '-y', ...args], { stdio: 'inherit' });
+const ff = (...args) => execFileSync(FF, ['-hide_banner', '-loglevel', 'error', '-y', ...args], { cwd: dirname(args.at(-1)), stdio: 'inherit' });
 const src = (w, h) => ['-f', 'lavfi', '-i', `testsrc2=size=${w}x${h}:rate=30:duration=${D}`, '-f', 'lavfi', '-i', `sine=frequency=440:sample_rate=48000:duration=${D}`];
 const x264 = (br) => ['-c:v', 'libx264', '-preset', 'veryfast', '-b:v', br, '-g', '60', '-keyint_min', '60', '-sc_threshold', '0', '-pix_fmt', 'yuv420p'];
 const aac = ['-c:a', 'aac', '-b:a', '128k', '-ac', '2'];

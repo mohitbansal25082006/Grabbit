@@ -249,7 +249,7 @@ async function detect(tabId: number, input: AddInput) {
     pageUrl,
     pageTitle: input.pageTitle || t.meta?.title || t.title,
   });
-  if (res?.isNew && res.item.kind !== 'direct' && !res.item.hidden) {
+  if (res && input.source !== 'json' && res.item.kind !== 'direct' && !res.item.info && !res.item.hidden && (res.isNew || !res.item.error)) {
     void analyzeItem(tabId, res.item.id);
   }
 }

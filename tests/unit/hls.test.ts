@@ -103,3 +103,9 @@ describe('HLS parser', () => {
     expect(new Set(ids).size).toBe(2);
   });
 });
+
+it('rejects an HTML or JSON response before it can become a live recording', () => {
+  for (const body of ['<html>Unavailable</html>', '{"error":"expired"}', '']) {
+    expect(() => parseHls(body, 'https://cdn.test/movie.m3u8')).toThrow(/HLS playlist/);
+  }
+});

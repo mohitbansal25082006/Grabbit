@@ -77,6 +77,7 @@ export class JobRunner {
   private conc: AdaptiveConcurrency;
   private keys = new Map<string, Promise<CryptoKey>>();
   private active = 0;
+  private inFlight = new Set<Promise<void>>();
   private finish?: { resolve: () => void; reject: (e: unknown) => void };
   private failed = false;
   private wakeTimer?: ReturnType<typeof setTimeout>;
@@ -109,6 +110,10 @@ export class JobRunner {
   start(): Promise<void> {
     if (!this.running) this.running = this.run().finally(() => (this.running = undefined));
     return this.running;
+  }
+
+  async waitForStop() {
+    await this.running;
   }
 
   pause() {
@@ -166,6 +171,8 @@ export class JobRunner {
       await this.host.storage.remove(this.dir).catch(() => {});
     } catch (e) {
       this.stopTicker();
+      await Promise.allSettled(this.inFlight);
+      await Promise.allSettled(this.tracks.map((track) => track.writeChain));
       if (this.stopReason === 'pause') {
         this.captureResume();
         this.set({ status: 'paused', speed: 0, connections: 0, resumable: true, mosaic: this.mosaic() }, true);
@@ -179,7 +186,7 @@ export class JobRunner {
       this.stopTicker();
       clearTimeout(this.wakeTimer);
       await this.host.storage.closeAll(this.dir + '/').catch(() => {});
-      void this.scope.dispose();
+      await this.scope.dispose();
     }
   }
 
@@ -317,7 +324,9 @@ export class JobRunner {
       if (!next) break;
       const idx = next.t.pending.indexOf(next.i);
       next.t.pending.splice(idx, 1);
-      void this.runPart(next.t, next.i);
+      const part = this.runPart(next.t, next.i);
+      this.inFlight.add(part);
+      void part.finally(() => this.inFlight.delete(part));
     }
     if (this.active === 0 && this.tracks.every((t) => this.trackComplete(t))) {
       const f = this.finish;

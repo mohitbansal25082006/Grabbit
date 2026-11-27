@@ -28,7 +28,7 @@
   <img alt="Brave" src="https://img.shields.io/badge/Brave-supported-FB542B?style=flat-square&logo=brave&logoColor=white" />
   <img alt="TypeScript" src="https://img.shields.io/badge/TypeScript-strict-3178C6?style=flat-square&logo=typescript&logoColor=white" />
   <img alt="Svelte 5" src="https://img.shields.io/badge/Svelte-5-FF3E00?style=flat-square&logo=svelte&logoColor=white" />
-  <img alt="Tests" src="https://img.shields.io/badge/tests-64%20passing-3DFFC4?style=flat-square" />
+  <img alt="Tests" src="https://img.shields.io/badge/tests-70%20passing-3DFFC4?style=flat-square" />
   <img alt="Privacy" src="https://img.shields.io/badge/tracking-none-8B5CF6?style=flat-square" />
 </p>
 
@@ -63,8 +63,8 @@
   <tr>
     <td width="50%" valign="top">
       <h3>🔎 Finds the streams others miss</h3>
-      Detects <b>HLS</b>, <b>DASH</b>, <b>MP4</b>, <b>WebM</b>, <b>MKV</b>, <b>MP3</b>, <b>M4A</b> and more. It catches streams loaded through a site's own player code, links inside the site's data responses, and embedded players inside frames.<br/><br/>
-      Ads, previews and stream pieces are filtered out automatically.
+      Detects <b>HLS</b>, <b>DASH</b>, <b>MP4</b>, <b>WebM</b>, <b>MKV</b>, <b>MP3</b>, <b>M4A</b> and more. It catches streams loaded through a site's own player code, relative and signed media links in inline player settings and API responses, and embedded players inside frames.<br/><br/>
+      When a page loads a full-length video alongside short previews or a live widget, Grabbit gives the full-length video priority. You can still choose another stream in the popup.
     </td>
     <td width="50%" valign="top">
       <h3>🎬 Record while playing</h3>
@@ -199,6 +199,7 @@ content scripts (every frame)                service worker
 
 **Test coverage** includes:
 - byte-exact ranged downloads and pause/resume
+- full-length video selection on pages that also load previews and live streams
 - HLS (TS) behind a Referer check, AES-128 decryption, and fMP4 with a separate audio track
 - DASH audio+video merge, audio-only output and WebM
 - record-while-playing inside an iframe (manual stop and Turbo auto-stop)
@@ -209,7 +210,7 @@ content scripts (every frame)                service worker
 
 Everything for the Chrome Web Store lives in [`store/`](store/):
 
-- `grabbit-1.0.0-chrome.zip`: the package to upload
+- `grabbit-1.1.1-chrome.zip`: the package to upload
 - `icon-128.png`, five 1280×800 screenshots, and the 440×280 and 1400×560 promo tiles
 - [`LISTING.md`](store/LISTING.md): every dashboard field, ready to paste (description, permission justifications, privacy answers, reviewer test instructions)
 

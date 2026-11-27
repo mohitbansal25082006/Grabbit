@@ -3,7 +3,8 @@ import { classify, extractMediaUrls, identityOf, totalFromContentRange } from '@
 import { AdaptiveConcurrency, backoff, chunkPlan } from '@/lib/engine/scheduler';
 import { pickAudio, pickVariant } from '@/lib/quality';
 import { mergeVtt, vttToSrt } from '@/lib/subtitles';
-import type { VideoVariant } from '@/lib/types';
+import { visibleItems } from '@/lib/detect/registry';
+import type { DetectedMedia, VideoVariant } from '@/lib/types';
 import { cleanTitle, formatBytes, groupKeyFor, isBlockedUrl, qualityLabel, renderTemplate, resolutionHint, sanitizeFilename } from '@/lib/util';
 
 describe('classify', () => {
@@ -43,6 +44,28 @@ describe('classify', () => {
     const json = '{"a":"https:\\/\\/video.cdn.com\\/x\\/1280x720\\/v.mp4?tag=12","b":"https://s.com/p/master.m3u8","c":"https://s.com/img.jpg"}';
     expect(extractMediaUrls(json)).toEqual(['https://video.cdn.com/x/1280x720/v.mp4?tag=12', 'https://s.com/p/master.m3u8']);
   });
+});
+
+it('resolves player configuration links and preserves signed query bytes', () => {
+  const config = String.raw`{"sources":["..\/movie.mp4?key=a%2Fb\u0026exp=2","//cdn.test/live.m3u8","../movie.mp4?key=a%2Fb&exp=2","../seg-1.mp4","data:movie.mp4","cover.png"]}`;
+  expect(extractMediaUrls(config, 'https://player.test/embed/page')).toEqual([
+    'https://player.test/movie.mp4?key=a%2Fb&exp=2',
+    'https://cdn.test/live.m3u8',
+  ]);
+});
+
+it('keeps the observed full-length video ahead of previews, live widgets and inline suggestions', () => {
+  const video: DetectedMedia = {
+    id: 'video', tabId: 1, pageUrl: 'https://player.test', url: 'https://cdn.test/movie.m3u8',
+    kind: 'hls', source: 'network', detectedAt: 1, duration: 372,
+  };
+  const items = [
+    { ...video, id: 'suggestion', source: 'json' as const, duration: undefined, detectedAt: 4 },
+    { ...video, id: 'live', live: true, duration: 900, detectedAt: 3 },
+    { ...video, id: 'preview', duration: 5, detectedAt: 2 },
+    video,
+  ];
+  expect(visibleItems({ items }).map((item) => item.id)).toEqual(['video', 'preview', 'live', 'suggestion']);
 });
 
 describe('quality selection', () => {

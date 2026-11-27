@@ -34,7 +34,10 @@
   let toolsOpen = $state(false);
   let recMsg = $state('');
   let recErr = $state(false);
-  let autoOpened = false;
+  let userSelected = false;
+  function keepCard(event: Event) {
+    if (event.target instanceof Element && event.target.closest('article.card')) userSelected = true;
+  }
   let timer: ReturnType<typeof setInterval>;
 
   async function load() {
@@ -45,12 +48,11 @@
       const prev = new Map(items.map((i) => [i.id, i]));
       items = r.items.map((i) => (i.info || !prev.get(i.id)?.info ? i : { ...i, info: prev.get(i.id)!.info }));
       tab = r.tab;
-      // Auto-open the first card and the tools panel once; after that the user is in control.
-      if (!autoOpened && r.items.length) {
-        autoOpened = true;
+      // Follow the best candidate until the user interacts with a card.
+      if (!userSelected && r.items.length) {
         expanded = groups.find((g) => !g.item.drm)?.item.id;
       }
-      if (!autoOpened && !r.items.length && r.tab.mse && !r.tab.drm) toolsOpen = true;
+      if (!userSelected && !r.items.length && r.tab.mse && !r.tab.drm) toolsOpen = true;
     } catch {
       /* worker waking up */
     } finally {
@@ -144,7 +146,10 @@
       const m = await bg<DetectedMedia | undefined>('media.add', { tabId, url: u });
       pasteUrl = '';
       await load();
-      if (m) expanded = m.id;
+      if (m) {
+        userSelected = true;
+        expanded = m.id;
+      }
     } catch (e) {
       pasteError = e instanceof Error ? e.message : String(e);
     }
@@ -152,6 +157,8 @@
 
   const openHub = (hash = '') => bg('hub.open', { hash }).then(() => window.close());
 </script>
+
+<svelte:window onpointerdown={keepCard} onkeydown={keepCard} />
 
 <div class="atmosphere"></div>
 <main class="popup">
@@ -208,7 +215,7 @@
           settings={settings.value}
           expanded={expanded === g.item.id}
           jobs={jobs.list}
-          ontoggle={() => (expanded = expanded === g.item.id ? undefined : g.item.id)}
+          ontoggle={() => { userSelected = true; expanded = expanded === g.item.id ? undefined : g.item.id; }}
           onanalyzed={onAnalyzed}
         />
       {/each}

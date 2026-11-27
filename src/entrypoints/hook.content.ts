@@ -105,11 +105,38 @@ function installHook() {
     }
   };
 
+  const inspectLimit = 3_000_000;
   const worthReading = (ct: string, len: number | null) =>
     inspected < 400 &&
-    (len == null || len < 3_000_000) &&
-    /json|mpegurl|dash|text\/plain|octet-stream|xml|javascript/.test(ct) &&
+    (len == null || len <= inspectLimit) &&
+    (!ct || /json|mpegurl|dash|text\/plain|octet-stream|xml|javascript/.test(ct)) &&
     !/html|css|image|font|video\/|audio\//.test(ct);
+
+  // Stream a bounded copy. Binary segments can arrive without a Content-Length.
+  const inspectResponse = async (url: string, response: Response) => {
+    const reader = response.body?.getReader();
+    if (!reader) return;
+    const decoder = new TextDecoder();
+    let text = '';
+    let bytes = 0;
+    try {
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) {
+          inspectText(url, text + decoder.decode());
+          return;
+        }
+        bytes += value.byteLength;
+        if (bytes > inspectLimit) break;
+        text += decoder.decode(value, { stream: true });
+        const first = text.trimStart()[0];
+        if (first && !'#<{['.includes(first)) break;
+      }
+      void reader.cancel().catch(() => {});
+    } finally {
+      reader.releaseLock();
+    }
+  };
 
   // ── fetch ──
   const origFetch = window.fetch;
@@ -124,11 +151,7 @@ function installHook() {
           const len = res.headers.get('content-length');
           if (res.ok && !res.bodyUsed && worthReading(ct, len ? +len : null)) {
             inspected++;
-            res
-              .clone()
-              .text()
-              .then((t) => inspectText(url, t))
-              .catch(() => {});
+            void inspectResponse(url, res.clone()).catch(() => {});
           }
         } catch {
           /* never break the page */
@@ -157,8 +180,11 @@ function installHook() {
           report(url, ct);
           if (this.status >= 200 && this.status < 300 && worthReading(ct, null)) {
             inspected++;
-            if (this.responseType === '' || this.responseType === 'text') inspectText(url, this.responseText);
-            else if (this.responseType === 'json' && this.response) {
+            if (this.responseType === '' || this.responseType === 'text') {
+              if (this.responseText.length <= inspectLimit) inspectText(url, this.responseText);
+            } else if (this.responseType === 'arraybuffer' && this.response instanceof ArrayBuffer) {
+              if (this.response.byteLength <= inspectLimit) inspectText(url, new TextDecoder().decode(this.response));
+            } else if (this.responseType === 'json' && this.response) {
               const s = JSON.stringify(this.response);
               if (s.length < 3_000_000) inspectText(url, s);
             }

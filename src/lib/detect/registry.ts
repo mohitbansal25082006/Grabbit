@@ -104,7 +104,12 @@ export async function addMedia(tabId: number, input: AddInput): Promise<{ item: 
     for (const k of ['mime', 'size', 'title', 'thumbnail', 'duration', 'width', 'height', 'headers', 'pageTitle'] as const) {
       if (input[k] != null && (merged[k] == null || k === 'size' || k === 'headers')) (merged as any)[k] = input[k];
     }
-    if (input.source === 'network' && existing.source !== 'network') merged.source = 'network';
+    if (input.source === 'network' || (existing.source === 'json' && input.source !== 'json')) merged.source = input.source;
+    if (merged.kind === 'direct' && input.kind !== 'direct') {
+      merged.kind = input.kind;
+      merged.info = undefined;
+      merged.groupKey = undefined;
+    }
     Object.assign(existing, merged);
     markDirty(tabId);
     return { item: existing, isNew: false };
@@ -123,8 +128,10 @@ export async function addMedia(tabId: number, input: AddInput): Promise<{ item: 
   if (s.drm && item.kind !== 'direct') item.drm = true;
   s.items.push(item);
   if (s.items.length > MAX_ITEMS) {
-    const idx = s.items.findIndex((i) => i.kind === 'direct' && !i.info);
-    s.items.splice(idx >= 0 ? idx : 0, 1);
+    const speculative = s.items.findIndex((i) => i.source === 'json' && !i.info);
+    const index = speculative >= 0 ? speculative : s.items.findIndex((i) => i.hidden);
+    const [removed] = s.items.splice(Math.max(index, 0), 1);
+    if (removed === item) return null;
   }
   markDirty(tabId);
   return { item, isNew: true };
@@ -149,7 +156,7 @@ export async function applyInfo(tabId: number, id: string, info: MediaInfo) {
   it.error = undefined;
   if (info.duration) it.duration = info.duration;
   if (info.drm) it.drm = true;
-  if (info.live) it.live = true;
+  it.live = info.live;
   if (info.size) it.size = info.size;
   const top = info.videos[0];
   if (it.kind === 'direct' && top) {
@@ -194,5 +201,13 @@ export function visibleItems(s: TabState, minSize = 0): DetectedMedia[] {
   const rank = (i: DetectedMedia) => (i.drm ? 0 : i.kind === 'direct' ? (i.audioOnly ? 1 : 2) : 3);
   return items
     .map((i) => withThumb(s, i))
-    .sort((a, b) => rank(b) - rank(a) || (b.size ?? 0) - (a.size ?? 0) || b.detectedAt - a.detectedAt);
+    .sort((a, b) =>
+      Number(!!a.drm) - Number(!!b.drm) ||
+      Number(a.source === 'json' && !a.info) - Number(b.source === 'json' && !b.info) ||
+      Number(!!a.error) - Number(!!b.error) ||
+      Number(!!a.live) - Number(!!b.live) ||
+      rank(b) - rank(a) ||
+      (b.duration ?? 0) - (a.duration ?? 0) ||
+      (b.size ?? 0) - (a.size ?? 0) ||
+      a.detectedAt - b.detectedAt);
 }

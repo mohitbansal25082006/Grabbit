@@ -1,12 +1,14 @@
 // UI tests: drive the real popup, hub and settings with clicks, like a user.
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
 import { existsSync, mkdirSync, rmSync } from 'node:fs';
 import { startServer } from './server.mjs';
 
-const ROOT = new URL('../../', import.meta.url).pathname;
-const EXT = `${ROOT}.output/chrome-mv3`;
-const DOWNLOADS = `${ROOT}tests/e2e/downloads-ui`;
-const EXEC = process.env.CHROME_PATH || ['/opt/pw-browsers/chromium-1194/chrome-linux/chrome'].find(existsSync);
+const ROOT = fileURLToPath(new URL('../../', import.meta.url));
+const EXT = join(ROOT, '.output/chrome-mv3');
+const DOWNLOADS = join(ROOT, 'tests/e2e/downloads-ui');
+const EXEC = process.env.CHROME_PATH || ['/opt/pw-browsers/chromium-1194/chrome-linux/chrome'].find(existsSync) || chromium.executablePath();
 rmSync(DOWNLOADS, { recursive: true, force: true });
 mkdirSync(DOWNLOADS, { recursive: true });
 
@@ -131,7 +133,7 @@ await test('Grab button in a card starts a real download', async () => {
 });
 
 // ─────────── Record while playing (via popup clicks) ───────────
-const ffmpeg = ['/tmp/claude-0/ff/ffmpeg'].find(existsSync) || 'ffmpeg';
+const ffmpeg = process.env.FFMPEG || ['/tmp/claude-0/ff/ffmpeg'].find(existsSync) || 'ffmpeg';
 const { execFileSync } = await import('node:child_process');
 function probe(file) {
   let out = '';

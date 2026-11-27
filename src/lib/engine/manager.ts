@@ -153,9 +153,10 @@ export class JobManager {
         break;
       case 'resume':
       case 'retry':
+        if (r && (job.status === 'paused' || job.status === 'error')) await r.waitForStop();
         if (job.status === 'paused' || job.status === 'error' || job.status === 'canceled') {
+          this.runners.delete(id);
           if (job.status === 'canceled') {
-            this.runners.delete(id);
             this.resumes.delete(id);
           }
           Object.assign(job, { status: 'queued', error: undefined, warning: undefined, speed: 0 });

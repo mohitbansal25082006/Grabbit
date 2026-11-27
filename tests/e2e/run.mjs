@@ -1,18 +1,20 @@
 // End-to-end tests: load the built extension in Chromium, visit test pages, grab via the real
 // message paths (SW → offscreen engine → OPFS → chrome.downloads) and verify output files.
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { startServer } from './server.mjs';
 
-const ROOT = new URL('../../', import.meta.url).pathname;
-const EXT = `${ROOT}.output/chrome-mv3`;
-const PROFILE = `${ROOT}tests/e2e/.profile`;
-const DOWNLOADS = `${ROOT}tests/e2e/downloads`;
+const ROOT = fileURLToPath(new URL('../../', import.meta.url));
+const EXT = join(ROOT, '.output/chrome-mv3');
+const PROFILE = join(ROOT, 'tests/e2e/.profile');
+const DOWNLOADS = join(ROOT, 'tests/e2e/downloads');
 const SHOTS = process.env.SHOTS ? `${ROOT}tests/e2e/screenshots` : '';
 const FF = process.env.FFMPEG || ['/tmp/claude-0/ff/ffmpeg'].find(existsSync) || 'ffmpeg';
-const EXEC = process.env.CHROME_PATH || ['/opt/pw-browsers/chromium-1194/chrome-linux/chrome'].find(existsSync);
+const EXEC = process.env.CHROME_PATH || ['/opt/pw-browsers/chromium-1194/chrome-linux/chrome'].find(existsSync) || chromium.executablePath();
 const only = process.argv[2];
 
 if (!existsSync(`${EXT}/manifest.json`)) throw new Error('Build the extension first: npm run build');
@@ -119,6 +121,15 @@ async function grab(pageName, pick, choice = {}) {
   return { p, tabId, item: analyzed ?? item, jobId };
 }
 
+await test('inline player configuration in a frame downloads the signed URL byte-exactly', async () => {
+  const { jobId, p } = await grab('configured', (item) =>
+    item.source === 'json' && item.url === base + '/media/direct.mp4?first=a%2Fb&second=c');
+  const job = await waitJob(jobId);
+  assert(job.status === 'done', job.error);
+  assert(md5(await savedFile(job)) === md5(ROOT + 'tests/fixtures/media/direct.mp4'), 'checksum mismatch');
+  await p.close();
+});
+
 await test('direct MP4: ranged parallel download is byte-exact', async () => {
   const { jobId, p } = await grab('direct', (i) => i.kind === 'direct' && i.url.endsWith('direct.mp4'));
   const job = await waitJob(jobId);
@@ -142,6 +153,21 @@ await test('HLS (TS) master → best variant, Referer-protected, remuxed to MP4'
   assert(info.video === 'h264' && info.audio === 'aac', `streams ${info.video}/${info.audio}`);
   assert(info.height === 720, `height ${info.height}`);
   assert(/mp4|mov/.test(info.format), `format ${info.format}`);
+  await p.close();
+});
+
+await test('relative source with a declared playlist type is detected before playback', async () => {
+  const { p, tabId } = await openPage('typed');
+  const { items } = await send('media.list', { tabId });
+  assert(items.some((item) => item.kind === 'hls' && item.url === base + '/media/hls-ts/playlist'), 'missing playlist');
+  await p.close();
+});
+
+await test('extensionless HLS loaded as an XHR ArrayBuffer produces playable video', async () => {
+  const { p, jobId } = await grab('opaque', (item) => item.kind === 'hls' && item.url.endsWith('/playlist'));
+  const job = await waitJob(jobId);
+  assert(job.status === 'done', job.error);
+  assert(probe(await savedFile(job)).height === 720, 'incorrect output resolution');
   await p.close();
 });
 
@@ -210,8 +236,13 @@ await test('WebM (VP9/Opus) direct → kept as WebM', async () => {
 
 await test('Pause & resume a throttled download → byte-exact', async () => {
   const { jobId, p } = await grab('slow', (i) => i.kind === 'direct');
-  await waitJob(jobId, 20_000, ['downloading']);
-  await hub.waitForTimeout(1500);
+  const deadline = Date.now() + 20_000;
+  for (;;) {
+    const job = (await send('jobs.list')).find((entry) => entry.id === jobId);
+    if (job?.status === 'downloading' && job.doneParts > 0) break;
+    if (Date.now() >= deadline) throw new Error('No completed chunk available to pause');
+    await hub.waitForTimeout(100);
+  }
   await send('job.action', { id: jobId, action: 'pause' });
   const paused = await waitJob(jobId, 20_000, ['paused']);
   assert(paused.doneBytes > 0, 'nothing downloaded before pause');
