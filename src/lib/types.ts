@@ -1,13 +1,16 @@
 // Shared domain types for Grabbit.
 
 export type MediaKind = 'direct' | 'hls' | 'dash';
-export type DetectSource = 'network' | 'dom' | 'hook' | 'json' | 'meta';
+export type DetectSource = 'network' | 'dom' | 'hook' | 'json' | 'meta' | 'player';
 
 /** A media resource sniffed on a page. */
 export interface DetectedMedia {
   id: string;
   tabId: number;
   frameId?: number;
+  documentId?: string;
+  /** Final direct file observed on this source's browser request. */
+  resolvedUrl?: string;
   url: string;
   kind: MediaKind;
   mime?: string;

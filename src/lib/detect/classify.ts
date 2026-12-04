@@ -81,17 +81,21 @@ export function pickReplayHeaders(headers?: chrome.webRequest.HttpHeader[]): Rec
   return Object.keys(out).length ? out : undefined;
 }
 
+export function decodeUrlLiteral(text: string): string {
+  // Decode URL punctuation only. Percent-encoded bytes belong to the original URL.
+  return text.replace(/\\(?:u00|x)(2f|3a|3f|3d|26|23)/gi, (_, hex: string) =>
+    String.fromCharCode(parseInt(hex, 16)),
+  ).replace(/\\\//g, '/');
+}
+
 /** Scan arbitrary text (JSON API responses, inline scripts) for media URLs. */
 export function extractMediaUrls(text: string, base?: string): string[] {
   const out = new Set<string>();
-  // Decode URL punctuation only. Percent-encoded bytes belong to the original URL.
-  const normalized = text.replace(/\\(?:u00|x)(2f|3a|3f|3d|26|23)/gi, (_, hex: string) =>
-    String.fromCharCode(parseInt(hex, 16)),
-  ).replace(/\\\//g, '/');
+  const normalized = decodeUrlLiteral(text);
   const candidates = /(["'\x60])([^\s"'<>\\\x60]+)\1|(https?:\/\/[^\s"'<>\\\x60]+)/gi;
   for (const match of normalized.matchAll(candidates)) {
     const value = match[2] ?? match[3];
-    if (!/\.(?:m3u8|mpd|mp4|webm|mkv|mov|m4v|flv|ogv|3gp|avi|wmv|f4v|mp3|m4a|ogg|oga|opus|wav|flac|weba|aac)(?:[?#]|$)/i.test(value)) continue;
+    if (!/\.(?:m3u8|mpd|mp4|webm|mkv|mov|m4v|flv|ogv|3gp|avi|wmv|f4v|mp3|m4a|ogg|oga|opus|wav|flac|weba|aac)\/*(?:[?#]|$)/i.test(value)) continue;
     try {
       const url = new URL(value.replace(/&amp;/gi, '&'), base);
       const media = classify(url.href);

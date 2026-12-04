@@ -1,7 +1,7 @@
 // In-page "Grab" pill that appears over videos on hover, with a one-tap quality menu.
 // Rendered inside a closed Shadow DOM so site CSS can never break it.
 import { bg } from '../messaging';
-import { pickVariant } from '../quality';
+import { pickDirectItem, pickVariant } from '../quality';
 import type { DetectedMedia } from '../types';
 import { formatBytes, formatDuration, qualityLabel } from '../util';
 
@@ -253,7 +253,7 @@ async function loadOptions(video: HTMLVideoElement | null): Promise<Opt[] | { er
     };
   }
   const src = video?.currentSrc;
-  const exact = src && /^https?:/.test(src) ? items.find((i) => i.url === src) : undefined;
+  const exact = src && /^https?:/.test(src) ? items.find((i) => i.url === src || i.resolvedUrl === src) : undefined;
   if (exact) {
     const group = exact.groupKey ? items.filter((i) => i.groupKey === exact.groupKey) : [exact];
     items = [...group, ...items.filter((i) => !group.includes(i))];
@@ -282,15 +282,16 @@ async function loadOptions(video: HTMLVideoElement | null): Promise<Opt[] | { er
   } else {
     const group = (analyzed.groupKey ? items.filter((i) => i.groupKey === analyzed.groupKey) : [analyzed]).map((i) => (i.id === analyzed.id ? analyzed : i));
     const sorted = [...group].sort((a, b) => (b.height ?? 0) - (a.height ?? 0) || (b.size ?? 0) - (a.size ?? 0));
-    sorted.forEach((i, idx) =>
+    const best = pickDirectItem(sorted, 'best');
+    sorted.forEach(i =>
       opts.push({
         label: i.height ? qualityLabel(i.height, i.info?.videos[0]?.fps, i.info?.videos[0]?.hdr) : (i.mime?.split('/')[1] ?? 'File').toUpperCase(),
         meta: [i.size ? formatBytes(i.size) : '', i.duration ? formatDuration(i.duration) : ''].filter(Boolean).join(' · ') || 'Original file',
         itemId: i.id,
-        best: idx === 0,
+        best: i.id === best?.id,
       }),
     );
-    if (!analyzed.audioOnly) opts.push({ label: 'Audio', meta: 'Extract audio', itemId: analyzed.id, audioOnly: true });
+    if (!analyzed.audioOnly) opts.push({ label: 'Audio', meta: 'Extract audio', itemId: best?.id ?? analyzed.id, audioOnly: true });
   }
   const others = items.filter((i) => i.id !== analyzed.id && i.kind !== 'direct').slice(0, 3);
   for (const o of others) opts.push({ label: o.kind.toUpperCase(), meta: 'Another stream on this page', itemId: o.id });

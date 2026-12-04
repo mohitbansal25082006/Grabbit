@@ -19,9 +19,10 @@ import {
 } from '@/lib/detect/registry';
 import { listen, send } from '@/lib/messaging';
 import { buildRequest, type Choice } from '@/lib/request';
-import { getSettings, onSettingsChanged, type Settings } from '@/lib/settings';
+import { getSettings, onSettingsChanged, presetForHost, type Settings } from '@/lib/settings';
+import { pickDirectItem } from '@/lib/quality';
 import type { DetectedMedia, Job, JobRequest, MediaInfo, MediaKind } from '@/lib/types';
-import { hash, isBlockedUrl, isHttpUrl, originOf } from '@/lib/util';
+import { escapeRe, hostOf, isBlockedUrl, isHttpUrl, originOf } from '@/lib/util';
 
 export default defineBackground({
   type: 'module',
@@ -100,6 +101,7 @@ interface RuleScope {
   id: number;
   domains: string[];
   headers: Record<string, string>;
+  exactUrl?: string;
 }
 
 async function getScopes(): Promise<Record<string, RuleScope>> {
@@ -121,10 +123,11 @@ function buildHeaders(pageUrl: string, captured?: Record<string, string>, firstU
   return h;
 }
 
-async function setHeaderRule(scope: string, urls: string[], pageUrl: string, captured?: Record<string, string>) {
+async function setHeaderRule(scope: string, urls: string[], pageUrl: string, captured?: Record<string, string>, exact = false) {
   return withDnrLock(async () => {
     const scopes = await getScopes();
-    const domains = new Set(scopes[scope]?.domains ?? []);
+    const exactUrl = exact ? new URL(urls[0]).href.split('#')[0] : undefined;
+    const domains = new Set(exact ? [] : scopes[scope]?.domains ?? []);
     for (const u of urls) {
       try {
         domains.add(new URL(u).hostname);
@@ -132,7 +135,7 @@ async function setHeaderRule(scope: string, urls: string[], pageUrl: string, cap
         /* skip */
       }
     }
-    const headers = buildHeaders(pageUrl, captured, urls[0]);
+    const headers = exact && captured !== undefined ? captured : buildHeaders(pageUrl, captured, urls[0]);
     if (!Object.keys(headers).length || !domains.size) return;
     const used = new Set(Object.values(scopes).map((s) => s.id));
     let id = scopes[scope]?.id;
@@ -141,14 +144,21 @@ async function setHeaderRule(scope: string, urls: string[], pageUrl: string, cap
       while (used.has(id)) id++;
     }
     const prev = scopes[scope];
-    if (prev && prev.domains.length === domains.size && JSON.stringify(prev.headers) === JSON.stringify(headers)) return;
-    scopes[scope] = { id, domains: [...domains], headers };
+    if (prev && prev.exactUrl === exactUrl && prev.domains.length === domains.size && JSON.stringify(prev.headers) === JSON.stringify(headers)) return;
+    scopes[scope] = { id, domains: [...domains], headers, exactUrl };
+    const condition: chrome.declarativeNetRequest.RuleCondition = { requestDomains: [...domains], tabIds: [chrome.tabs.TAB_ID_NONE] };
+    if (exactUrl) {
+      condition.initiatorDomains = [chrome.runtime.id];
+      condition.isUrlFilterCaseSensitive = true;
+      if (/[|*^]/.test(exactUrl)) condition.regexFilter = '^' + escapeRe(exactUrl) + '$';
+      else condition.urlFilter = '|' + exactUrl + '|';
+    }
     await chrome.declarativeNetRequest.updateSessionRules({
       removeRuleIds: [id],
       addRules: [
         {
           id,
-          priority: 2,
+          priority: exact ? 3 : 2,
           action: {
             type: chrome.declarativeNetRequest.RuleActionType.MODIFY_HEADERS,
             requestHeaders: Object.entries(headers).map(([header, value]) => ({
@@ -157,7 +167,7 @@ async function setHeaderRule(scope: string, urls: string[], pageUrl: string, cap
               value,
             })),
           },
-          condition: { requestDomains: [...domains], tabIds: [chrome.tabs.TAB_ID_NONE] },
+          condition,
         },
       ],
     });
@@ -179,6 +189,7 @@ async function clearHeaderRule(scope: string) {
 // ───────────────────────── Detection ─────────────────────────
 
 const pendingHeaders = new Map<string, chrome.webRequest.HttpHeader[]>();
+const redirectStarts = new Map<string, string>();
 const tabUrls = new Map<number, string>();
 let settings: Settings;
 
@@ -223,6 +234,11 @@ async function analyzeItem(tabId: number, id: string, force = false): Promise<De
   const p = schedule(async () => {
     await updateMedia(tabId, id, { analyzing: true, error: undefined });
     try {
+      if (item.drm) throw new Error('This video is DRM-protected and cannot be downloaded.');
+      if (item.kind === 'direct' && item.groupKey?.startsWith('player:') && (force || item.source !== 'network')) {
+        await chrome.tabs.sendMessage(tabId, { target: 'content', type: 'resolve-source', url: item.url },
+          item.documentId ? { documentId: item.documentId } : { frameId: item.frameId ?? 0 }).catch(() => {});
+      }
       const info = await engine<MediaInfo>('analyze', { media: item });
       return await applyInfo(tabId, id, info);
     } catch (e) {
@@ -292,9 +308,10 @@ function setupWebRequest() {
     (d) => {
       const headers = pendingHeaders.get(d.requestId);
       pendingHeaders.delete(d.requestId);
-      if (d.tabId < 0 || d.statusCode >= 400 || d.statusCode < 200) return undefined;
+      if (d.tabId < 0 || d.statusCode >= 300 || d.statusCode < 200) return undefined;
       const ct = header(d, 'content-type');
-      const c = classify(d.url, ct);
+      const start = redirectStarts.get(d.requestId);
+      const c = classify(d.url, ct) ?? (start && d.type === 'media' ? classify(start, ct) : null);
       if (!c || 'segment' in c) return undefined;
       const mime = normalizeMime(ct);
       if (mime.startsWith('text/html') || mime.startsWith('image/')) return undefined;
@@ -307,17 +324,21 @@ function setupWebRequest() {
         }
         if (size != null && size < 64 * 1024) return undefined;
       }
-      const pageUrl = d.type === 'main_frame' ? d.url : (d as any).documentUrl || tabUrls.get(d.tabId) || d.initiator || '';
+      const pageUrl = d.type === 'main_frame' ? d.url : (d as any).documentUrl || (d.frameId > 0 && d.initiator) || tabUrls.get(d.tabId) || d.initiator || '';
+      const original = c.kind === 'direct' ? start : undefined;
+      if (isBlockedUrl(d.url) || isBlockedUrl(original)) return undefined;
       void detect(d.tabId, {
-        url: d.url,
+        url: original ?? d.url,
+        resolvedUrl: original && original !== d.url ? d.url : undefined,
         kind: c.kind,
         mime: mime || undefined,
         size,
         audioOnly: c.kind === 'direct' ? c.audioOnly : undefined,
         pageUrl,
-        headers: pickReplayHeaders(headers),
+        headers: pickReplayHeaders(headers) ?? (c.kind === 'direct' ? {} : undefined),
         source: 'network',
         frameId: d.frameId,
+        documentId: d.documentId,
       });
       return undefined;
     },
@@ -325,7 +346,17 @@ function setupWebRequest() {
     ['responseHeaders'],
   );
 
-  chrome.webRequest.onErrorOccurred.addListener((d) => void pendingHeaders.delete(d.requestId), { urls: ['<all_urls>'] });
+  chrome.webRequest.onBeforeRedirect.addListener(d => {
+    if (d.tabId < 0 || !isHttpUrl(d.redirectUrl) || redirectStarts.has(d.requestId)) return;
+    redirectStarts.set(d.requestId, d.url);
+    if (redirectStarts.size > 2000) redirectStarts.delete(redirectStarts.keys().next().value!);
+  }, filter);
+  const forget = (d: { requestId: string }) => {
+    pendingHeaders.delete(d.requestId);
+    redirectStarts.delete(d.requestId);
+  };
+  chrome.webRequest.onCompleted.addListener(forget, filter);
+  chrome.webRequest.onErrorOccurred.addListener(forget, filter);
 }
 
 // ───────────────────────── Badge ─────────────────────────
@@ -361,20 +392,27 @@ async function quickGrab(tabId: number, opts: { itemId?: string; url?: string; c
   let item: DetectedMedia | undefined;
   if (opts.itemId) item = s.items.find((i) => i.id === opts.itemId);
   if (!item && opts.url && isHttpUrl(opts.url)) {
+    item = s.items.find(i => i.url === opts.url || i.resolvedUrl === opts.url);
+  }
+  if (!item && opts.url && isHttpUrl(opts.url)) {
     const c = classify(opts.url, undefined);
     const kind: MediaKind = c && 'kind' in c ? c.kind : 'direct';
     await detect(tabId, { url: opts.url, kind, pageUrl: s.url || '', source: 'dom' });
-    const id = hash(`${tabId}|${identityOf(opts.url)}`);
-    item = (await getTab(tabId)).items.find((i) => i.id === id);
+    item = (await getTab(tabId)).items.find(i => i.url === opts.url);
   }
   if (!item) {
     const visible = visibleItems(s, settings.minSizeKB * 1024).filter((i) => !i.drm);
     item = visible[0];
+    if (item?.kind === 'direct' && item.groupKey) {
+      const { groupKey } = item;
+      const group = visible.filter(i => i.groupKey === groupKey);
+      item = pickDirectItem(group, opts.choice?.preset ?? presetForHost(settings, hostOf(item.pageUrl)), settings.codec) ?? item;
+    }
   }
   if (!item) throw new Error('No video found on this page yet — try playing it first.');
   if (item.drm) throw new Error('This video is DRM-protected and cannot be downloaded.');
-  const analyzed = (await analyzeItem(tabId, item.id)) ?? item;
-  if (analyzed.info?.drm) throw new Error('This video is DRM-protected and cannot be downloaded.');
+  const analyzed = (await analyzeItem(tabId, item.id, !!item.error)) ?? item;
+  if (analyzed.drm || analyzed.info?.drm) throw new Error('This video is DRM-protected and cannot be downloaded.');
   const request = buildRequest(withThumb(await getTab(tabId), analyzed), settings, opts.choice);
   return startJob(request);
 }
@@ -439,12 +477,14 @@ function setupMessages() {
       const pageUrl = sender.url || sender.tab?.url || '';
       if (isBlockedUrl(pageUrl) || isBlockedUrl(sender.tab?.url)) return;
       if (p.meta && sender.frameId === 0) await setTabFlags(tabId, { meta: p.meta, url: sender.tab?.url, title: sender.tab?.title });
-      if (p.drm) await setTabFlags(tabId, { drm: true });
+      if (p.drm) await setTabFlags(tabId, { drm: true }, sender.documentId ?? String(sender.frameId ?? 0));
       if (p.mse) await setTabFlags(tabId, { mse: true });
       for (const t of p.thumbs ?? []) await setThumb(tabId, t.src, t.dataUrl);
       for (const it of p.items ?? []) {
         if (!isHttpUrl(it.url)) continue;
-        await detect(tabId, { ...it, pageUrl: it.pageUrl || pageUrl, frameId: sender.frameId });
+        const groupKey = it.source === 'player' && it.groupKey?.startsWith('player:')
+          ? `player:${sender.documentId ?? sender.frameId ?? 0}:${it.groupKey.slice(7)}` : undefined;
+        await detect(tabId, { ...it, groupKey, pageUrl, frameId: sender.frameId, documentId: sender.documentId });
       }
     },
 
@@ -452,8 +492,10 @@ function setupMessages() {
       const tabId = p?.tabId ?? sender.tab?.id ?? -1;
       const s = await getTab(tabId);
       const t = await tabInfo(tabId);
+      const items = visibleItems(s, settings.minSizeKB * 1024);
+      if (sender.tab && sender.frameId !== undefined) items.sort((a, b) => Number(b.frameId === sender.frameId) - Number(a.frameId === sender.frameId));
       return {
-        items: visibleItems(s, settings.minSizeKB * 1024),
+        items,
         tab: { url: t.url ?? s.url, title: t.title, drm: !!s.drm, mse: !!s.mse, meta: s.meta, blocked: isBlockedUrl(t.url ?? s.url) },
       };
     },
@@ -463,10 +505,18 @@ function setupMessages() {
 
     'media.add': async (p: { tabId: number; url: string }) => {
       const s = await getTab(p.tabId);
+      if (s.url && new URL(s.url).href.split('#')[0] === new URL(p.url).href.split('#')[0] && !classify(p.url)) {
+        const items = visibleItems(s, settings.minSizeKB * 1024).filter(i => !i.drm);
+        const top = items[0];
+        if (!top) throw new Error('Play the video on this page so Grabbit can detect its sources.');
+        const group = top.groupKey ? items.filter(i => i.groupKey === top.groupKey) : [top];
+        const picked = top.kind === 'direct' ? pickDirectItem(group, presetForHost(settings, hostOf(s.url)), settings.codec) : top;
+        return picked && analyzeItem(p.tabId, picked.id);
+      }
       const c = classify(p.url, undefined);
       await detect(p.tabId, { url: p.url, kind: c && 'kind' in c ? c.kind : 'direct', pageUrl: s.url || '', source: 'dom' });
-      const id = hash(`${p.tabId}|${identityOf(p.url)}`);
-      return analyzeItem(p.tabId, id);
+      const item = (await getTab(p.tabId)).items.find(i => identityOf(i.url) === identityOf(p.url));
+      return item && analyzeItem(p.tabId, item.id);
     },
 
     'job.start': (p: { request: JobRequest }) => startJob(p.request),
@@ -493,8 +543,8 @@ function setupMessages() {
     },
 
     // From the offscreen engine.
-    'dnr.set': (p: { scope: string; urls: string[]; pageUrl: string; headers?: Record<string, string> }) =>
-      setHeaderRule(p.scope, p.urls, p.pageUrl, p.headers),
+    'dnr.set': (p: { scope: string; urls: string[]; pageUrl: string; headers?: Record<string, string>; exact?: boolean }) =>
+      setHeaderRule(p.scope, p.urls, p.pageUrl, p.headers, p.exact),
     'dnr.clear': (p: { scope: string }) => clearHeaderRule(p.scope),
     'download.save': async (p: { jobId: string; part: string; url: string; filename: string; saveAs?: boolean }) => {
       // Some systems (e.g. Linux without a UTF-8 locale) reject non-ASCII names — never fail a

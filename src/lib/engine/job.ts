@@ -94,7 +94,7 @@ export class JobRunner {
     private host: RunnerHost,
     private resume?: ResumeState,
   ) {
-    this.scope = new HeaderScope(`job:${job.id}`, job.request.pageUrl, job.request.headers);
+    this.scope = new HeaderScope(`job:${job.id}`, job.request.pageUrl, job.request.headers, job.request.kind === 'direct' ? job.request.url : undefined);
     const s = host.settings();
     this.conc = new AdaptiveConcurrency({ min: 2, max: s.maxConnections, initial: Math.min(6, s.maxConnections) });
   }

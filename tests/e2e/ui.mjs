@@ -7,7 +7,7 @@ import { startServer } from './server.mjs';
 
 const ROOT = fileURLToPath(new URL('../../', import.meta.url));
 const EXT = join(ROOT, '.output/chrome-mv3');
-const DOWNLOADS = join(ROOT, 'tests/e2e/downloads-ui');
+const DOWNLOADS = join(process.env.GRABBIT_TEST_DIR ?? join(ROOT, 'tests/e2e'), 'downloads-ui');
 const EXEC = process.env.CHROME_PATH || ['/opt/pw-browsers/chromium-1194/chrome-linux/chrome'].find(existsSync) || chromium.executablePath();
 rmSync(DOWNLOADS, { recursive: true, force: true });
 mkdirSync(DOWNLOADS, { recursive: true });
@@ -72,6 +72,47 @@ popup.on('pageerror', (e) => errors.push(`popup: ${e.message}`));
 await popup.setViewportSize({ width: 408, height: 600 });
 await popup.goto(`chrome-extension://${extId}/popup.html?tab=${tabId}`);
 const cards = popup.locator('article.card');
+
+await test('Player quality dial and in-page Grab select the intended direct file', async () => {
+  const playerPage = await ctx.newPage();
+  const qualityPopup = await ctx.newPage();
+  let playerTab;
+  try {
+    await playerPage.goto(`${base}/page/qualities.html`);
+    playerTab = await hub.evaluate(async url => (await chrome.tabs.query({url}))[0].id, playerPage.url());
+    await until(async () => (await send('media.list', {tabId: playerTab})).items.filter(i => i.groupKey?.startsWith('player:')).length === 3);
+    await qualityPopup.goto(`chrome-extension://${extId}/popup.html?tab=${playerTab}`);
+    const dial = qualityPopup.getByRole('slider', {name: 'Video quality'});
+    await until(async () => (await dial.getAttribute('aria-valuetext')) === '1080p');
+    assert(await qualityPopup.locator('article.card').count() === 1, 'expected one grouped card');
+    await dial.press('ArrowLeft');
+    await qualityPopup.waitForTimeout(1500);
+    assert(await dial.getAttribute('aria-valuetext') === '720p', 'manual quality lost on refresh');
+    const finished = height => until(async () => (await send('jobs.list')).find(j =>
+      j.request.tabId === playerTab && j.request.qualityLabel === height + 'p' && j.status === 'done'), 30000, height + 'p download');
+    await qualityPopup.locator('button.grab').click();
+    await finished(720);
+
+    await playerPage.bringToFront();
+    const video = playerPage.frameLocator('iframe').locator('video');
+    const box = await video.boundingBox();
+    await video.hover();
+    await playerPage.mouse.move(box.x + box.width - 50, box.y + 28);
+    await playerPage.mouse.click(box.x + box.width - 50, box.y + 28);
+    // The overlay lives in a closed shadow root. Use its normal keyboard interaction.
+    await playerPage.waitForFunction(() => document.activeElement?.tagName === 'IFRAME');
+    await playerPage.waitForTimeout(500);
+    await playerPage.keyboard.press('Tab');
+    await playerPage.keyboard.press('Enter');
+    await finished(1080);
+  } finally {
+    if (playerTab) {
+      for (const job of (await send('jobs.list')).filter(j => j.request.tabId === playerTab)) await send('job.action', {id: job.id, action: 'remove'});
+    }
+    await qualityPopup.close();
+    await playerPage.close();
+  }
+});
 
 await test('Popup lists every video on the page', async () => {
   await until(async () => (await cards.count()) >= 3, 10000, '3 cards');

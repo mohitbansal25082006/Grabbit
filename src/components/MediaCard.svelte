@@ -1,8 +1,8 @@
 <script lang="ts">
   import { untrack } from 'svelte';
   import { bg } from '@/lib/messaging';
-  import { pickAudio, pickVariant, videoCodecFamily } from '@/lib/quality';
-  import { buildRequest, describeItem, titleFor } from '@/lib/request';
+  import { pickAudio, pickDirectItem, pickVariant, videoCodecFamily } from '@/lib/quality';
+  import { describeItem, titleFor } from '@/lib/request';
   import { presetForHost, type Settings } from '@/lib/settings';
   import type { DetectedMedia, Job, OutputContainer } from '@/lib/types';
   import { formatBytes, formatDuration, hostOf, qualityLabel } from '@/lib/util';
@@ -32,6 +32,7 @@
   let error = $state('');
   let jobId = $state<string | undefined>();
   let selected = $state<string | undefined>();
+  let manualSelection = $state(false);
   let audioId = $state<string | undefined>();
   let subId = $state<string>('');
   let container = $state<OutputContainer>('auto');
@@ -57,7 +58,7 @@
     });
   });
   $effect(() => {
-    const id = item.id;
+    const id = item.groupKey ?? item.id;
     if (id === titledFor) return;
     titledFor = id;
     title = untrack(() => titleFor(item));
@@ -65,9 +66,9 @@
 
   // Analyze lazily when expanded.
   $effect(() => {
-    if (expanded && !item.info && !item.analyzing && !analyzing && !item.error) {
+    if (expanded && !targetItem.info && !targetItem.analyzing && !analyzing && !targetItem.error) {
       analyzing = true;
-      bg<DetectedMedia>('media.analyze', { tabId: item.tabId, id: item.id })
+      bg<DetectedMedia>('media.analyze', { tabId: item.tabId, id: targetItem.id })
         .then((m) => m && onanalyzed(m))
         .catch((e) => (error = e instanceof Error ? e.message : String(e)))
         .finally(() => (analyzing = false));
@@ -113,9 +114,9 @@
 
   // Default selection per preset.
   $effect(() => {
-    if (selected && variants.some((v) => v.id === selected)) return;
+    if (manualSelection && selected && variants.some((v) => v.id === selected)) return;
     if (isDirect) {
-      selected = [...group].sort((a, b) => (b.height ?? 0) - (a.height ?? 0) || (b.size ?? 0) - (a.size ?? 0))[0]?.id;
+      selected = pickDirectItem(group, preset, settings.codec)?.id;
     } else if (info?.videos.length) {
       const v = pickVariant(info.videos, preset === 'audio' ? 'best' : preset, settings.codec);
       selected = variants.find((o) => o.id === v?.id)?.id ?? variants[variants.length - 1]?.id;
@@ -140,22 +141,22 @@
 
   const job = $derived(jobId ? jobs.find((j) => j.id === jobId) : undefined);
   const jobProgress = $derived(job ? (job.status === 'done' ? 1 : job.totalBytes ? job.doneBytes / job.totalBytes : job.totalParts ? job.doneParts / job.totalParts : 0) : 0);
-  const blocked = $derived(!!item.drm || !!info?.drm);
+  const blocked = $derived(!!targetItem.drm || !!targetItem.info?.drm);
   const waiting = $derived(!isDirect && !info && (analyzing || item.analyzing));
 
   async function grab() {
     error = '';
     busy = true;
     try {
-      const req = buildRequest(targetItem, settings, {
+      const choice = {
         videoId: isDirect ? undefined : selected,
         audioId: audioId,
         audioOnly,
         container,
         subtitleIds: subId ? [subId] : [],
         title: title.trim() || undefined,
-      });
-      jobId = await bg<string>('job.start', { request: req });
+      };
+      jobId = await bg<string>('quick.grab', { tabId: item.tabId, itemId: targetItem.id, choice });
     } catch (e) {
       error = e instanceof Error ? e.message : String(e);
     } finally {
@@ -204,12 +205,12 @@
           <div class="skeleton" style="height:40px;margin-top:12px"></div>
         </div>
       {:else}
-        {#if item.error && !info && !isDirect}
-          <div class="notice warn"><Icon name="info" size={16} /><div>Couldn’t read the manifest ({item.error}). You can still try to grab it.</div></div>
+        {#if targetItem.error && !targetItem.info}
+          <div class="notice warn"><Icon name="info" size={16} /><div>{targetItem.error}</div></div>
         {/if}
 
         {#if variants.length > 1 && !audioOnly}
-          <QualityDial options={variants} bind:value={selected} size={176} />
+          <QualityDial options={variants} bind:value={selected} onchange={() => manualSelection = true} size={176} />
         {:else if current && !audioOnly}
           <div class="single">
             <span class="big">{current.label}</span>

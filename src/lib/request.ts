@@ -23,7 +23,7 @@ export function buildRequest(item: DetectedMedia, s: Settings, choice: Choice = 
   const preset = choice.preset ?? presetForHost(s, hostOf(item.pageUrl));
   const audioOnly = choice.audioOnly ?? (preset === 'audio' || !!item.audioOnly);
   const base: JobRequest = {
-    url: item.url,
+    url: item.resolvedUrl ?? item.url,
     kind: item.kind,
     pageUrl: item.pageUrl,
     title: choice.title || titleFor(item),

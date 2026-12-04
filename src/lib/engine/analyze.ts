@@ -11,7 +11,8 @@ const withTimeout = <T>(p: Promise<T>, ms: number, msg = 'Timed out'): Promise<T
   Promise.race([p, new Promise<T>((_, rej) => setTimeout(() => rej(new Error(msg)), ms))]);
 
 export async function analyze(media: DetectedMedia): Promise<MediaInfo> {
-  const scope = new HeaderScope(`an:${media.id}`, media.pageUrl, media.headers);
+  if (media.kind === 'direct' && media.resolvedUrl) media = { ...media, url: media.resolvedUrl };
+  const scope = new HeaderScope(`an:${media.id}`, media.pageUrl, media.headers, media.kind === 'direct' ? media.url : undefined);
   try {
     await scope.cover([media.url]);
     if (media.kind === 'hls') return await analyzeHls(media.url, scope);

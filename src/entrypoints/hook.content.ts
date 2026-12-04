@@ -3,6 +3,7 @@
 // Also powers the "record while playing" fallback by tapping SourceBuffer appends.
 import { defineContentScript } from 'wxt/utils/define-content-script';
 import { classify, extractMediaUrls } from '@/lib/detect/classify';
+import { playerSources, type PlayerSource } from '@/lib/detect/player';
 
 export default defineContentScript({
   matches: ['<all_urls>'],
@@ -23,6 +24,7 @@ export default defineContentScript({
 
 type Out =
   | { t: 'media'; url: string; kind?: string; mime?: string; source: 'hook' | 'json' }
+  | ({ t: 'media'; kind: 'direct'; source: 'player' } & PlayerSource)
   | { t: 'mse' }
   | { t: 'drm' }
   | { t: 'rec'; sb: number; mime: string; data: ArrayBuffer; ts: number };
@@ -101,6 +103,7 @@ function installHook() {
       return;
     }
     if (head[0] === '{' || head[0] === '[') {
+      for (const entry of playerSources(text, url)) post({ t: 'media', kind: 'direct', source: 'player', ...entry });
       for (const u of extractMediaUrls(text, url)) report(u, null, 'json');
     }
   };

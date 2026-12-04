@@ -154,7 +154,7 @@ export const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 export function extFromUrl(url: string): string {
   try {
-    const m = new URL(url).pathname.match(/\.([a-z0-9]{2,5})$/i);
+    const m = new URL(url).pathname.match(/[^/]\.([a-z0-9]{2,5})\/*$/i);
     return m ? m[1].toLowerCase() : '';
   } catch {
     return '';

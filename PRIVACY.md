@@ -1,6 +1,6 @@
 # Grabbit — Privacy Policy
 
-_Last updated: September 25, 2026_
+_Last updated December 4, 2026_
 
 Grabbit is a browser extension that detects video and audio on the web pages you visit and saves them to your computer when you ask it to. This policy explains what data Grabbit handles and how.
 
@@ -15,6 +15,7 @@ To do its job, Grabbit processes the following **on your device only**:
 | Data | Why | Where it stays |
 |---|---|---|
 | Addresses (URLs) and response types of media requests made by the pages you visit | To detect downloadable video/audio streams (HLS, DASH, MP4, WebM…) | In your browser's session memory for that tab; cleared when the tab navigates or closes |
+| Player-declared media addresses, quality labels and the final address reached after a media redirect | To group qualities and fetch the selected file. Inspecting a quality can load media metadata in the original player frame. | In the tab's extension session data. The selected download's address is also part of its local job record. |
 | Page title, preview image (e.g. `og:image`) and a small thumbnail of a playing video | To show you which video you're downloading | Session memory for that tab |
 | Request headers the page itself used for a media file (e.g. `Referer`, `Origin`, `Authorization`) | Some video servers only answer requests that look like they come from the page's player; Grabbit replays these headers **only to the same server** for the download you started | In memory for the duration of the download |
 | Your download history (title, site, quality, file name, size) | So the Downloads page can show progress and past downloads | Your browser's local extension storage (IndexedDB); you can clear it anytime from **History → Clear** |

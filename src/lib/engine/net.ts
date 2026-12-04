@@ -168,6 +168,9 @@ export async function probe(url: string, signal?: AbortSignal): Promise<{ size?:
     res.body?.cancel().catch(() => {});
     if (!res.ok) throw new HttpError(res.status);
     const mime = res.headers.get('content-type')?.split(';')[0].trim() || undefined;
+    if (mime === 'text/html' || mime === 'application/xhtml+xml') {
+      throw new Error('This link opens a web page. Open the page and choose a detected video in Grabbit.');
+    }
     if (res.status === 206) {
       const m = res.headers.get('content-range')?.match(/\/(\d+)/);
       return { size: m ? parseInt(m[1], 10) : undefined, ranges: !!m, mime, url: res.url || url };
@@ -183,15 +186,28 @@ export async function probe(url: string, signal?: AbortSignal): Promise<{ size?:
 /** Keeps a DNR rule in the service worker in sync with the CDN hosts a job talks to. */
 export class HeaderScope {
   private hosts = new Set<string>();
+  private directRules = new Map<string, string>();
   private inflight: Promise<unknown> = Promise.resolve();
 
   constructor(
     readonly id: string,
     private pageUrl: string,
     private headers?: Record<string, string>,
+    private directUrl?: string,
   ) {}
 
   async cover(urls: string[]) {
+    if (this.directUrl) {
+      for (const url of urls) {
+        if (this.directRules.has(url)) continue;
+        const scope = `${this.id}/${this.directRules.size}`;
+        this.directRules.set(url, scope);
+        const headers = new URL(url).origin === new URL(this.directUrl).origin ? this.headers : undefined;
+        this.inflight = this.inflight.then(() => bg('dnr.set', { scope, urls: [url], pageUrl: this.pageUrl, headers, exact: true }));
+      }
+      await this.inflight;
+      return;
+    }
     const fresh: string[] = [];
     for (const u of urls) {
       try {
@@ -213,7 +229,8 @@ export class HeaderScope {
   }
 
   dispose() {
-    return bg('dnr.clear', { scope: this.id }).catch(() => {});
+    const scopes = this.directUrl ? [...this.directRules.values()] : [this.id];
+    return Promise.all(scopes.map(scope => bg('dnr.clear', { scope }).catch(() => {})));
   }
 }
 

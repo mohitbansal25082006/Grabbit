@@ -2,6 +2,7 @@
 // and the relay for "record while playing".
 import { defineContentScript } from 'wxt/utils/define-content-script';
 import { classify, extractMediaUrls } from '@/lib/detect/classify';
+import { groupSources, playerSources, qualityHeight } from '@/lib/detect/player';
 import { bg } from '@/lib/messaging';
 import { mountOverlay } from '@/lib/ui/overlay';
 
@@ -34,7 +35,8 @@ interface ItemIn {
   width?: number;
   height?: number;
   audioOnly?: boolean;
-  source: 'dom' | 'hook' | 'json' | 'meta';
+  groupKey?: string;
+  source: 'dom' | 'hook' | 'json' | 'meta' | 'player';
 }
 
 class ContentAgent {
@@ -43,6 +45,7 @@ class ContentAgent {
   private flags: { drm?: boolean; mse?: boolean } = {};
   private thumbs: { src: string; dataUrl: string }[] = [];
   private sent = new Set<string>();
+  private declared = new Set<string>();
   private thumbed = new Map<string, number>();
   private flushTimer?: ReturnType<typeof setTimeout>;
   private scannedScripts = new WeakMap<HTMLScriptElement, string>();
@@ -55,6 +58,23 @@ class ContentAgent {
     this.connectHook();
     chrome.runtime.onMessage.addListener((msg, _s, reply) => {
       if (msg?.target !== 'content') return false;
+      if (msg.type === 'resolve-source' && this.declared.has(msg.url)) {
+        // Let the browser follow this player's own media request and referrer policy.
+        // A detached element leaves playback and the selected quality untouched.
+        const probe = document.createElement('video');
+        const finish = () => {
+          clearTimeout(timeout);
+          probe.onloadedmetadata = probe.onerror = null;
+          probe.removeAttribute('src');
+          probe.load();
+          reply(true);
+        };
+        const timeout = setTimeout(finish, 8000);
+        probe.preload = 'metadata';
+        probe.onloadedmetadata = probe.onerror = finish;
+        probe.src = msg.url;
+        return true;
+      }
       if (msg.type === 'record') {
         void this.toggleRecord(!!msg.on, !!msg.turbo).then(
           () => reply({ ok: true }),
@@ -106,9 +126,9 @@ class ContentAgent {
     handshake();
   }
 
-  private onHook(m: { t: string; url?: string; kind?: string; mime?: string; source?: 'hook' | 'json'; sb?: number; data?: ArrayBuffer }) {
+  private onHook(m: { t: string; url?: string; kind?: string; mime?: string; source?: 'hook' | 'json' | 'player'; groupKey?: string; height?: number; sb?: number; data?: ArrayBuffer }) {
     if (m.t === 'media' && m.url && m.kind) {
-      this.queue({ url: m.url, kind: m.kind as ItemIn['kind'], mime: m.mime, source: m.source ?? 'hook' });
+      this.queue({ url: m.url, kind: m.kind as ItemIn['kind'], mime: m.mime, source: m.source ?? 'hook', groupKey: m.groupKey, height: m.height });
     } else if (m.t === 'mse') {
       this.mseSeen = true;
       this.flags.mse = true;
@@ -123,9 +143,10 @@ class ContentAgent {
 
   // ── Batching ──
   private queue(it: ItemIn) {
-    const key = `${it.url}|${it.thumbnail ? 't' : ''}|${it.duration ? 'd' : ''}`;
+    const key = `${it.url}|${it.groupKey ?? ''}|${it.height ?? ''}|${it.thumbnail ? 't' : ''}|${it.duration ? 'd' : ''}`;
     if (this.sent.has(key)) return;
     this.sent.add(key);
+    if (it.source === 'player') this.declared.add(it.url);
     this.pending.push(it);
     this.scheduleFlush();
   }
@@ -155,6 +176,7 @@ class ContentAgent {
       const config = script.textContent;
       if (!config || config.length > 3_000_000 || this.scannedScripts.get(script) === config) continue;
       this.scannedScripts.set(script, config);
+      for (const source of playerSources(config, document.baseURI)) this.queue({ ...source, kind: 'direct', source: 'player' });
       for (const url of extractMediaUrls(config, document.baseURI)) {
         const media = classify(url);
         if (media && 'kind' in media) this.queue({ url, ...media, source: 'json' });
@@ -176,8 +198,18 @@ class ContentAgent {
     const srcs = new Map<string, string>();
     if (el.currentSrc) srcs.set(el.currentSrc, '');
     if (el.src) srcs.set(el.src, '');
-    el.querySelectorAll<HTMLSourceElement>('source[src]').forEach((source) => srcs.set(source.src, source.type));
+    const declared = Array.from(el.querySelectorAll<HTMLSourceElement>('source[src]'));
+    declared.forEach((source) => srcs.set(source.src, source.type));
     const isVideo = el instanceof HTMLVideoElement;
+    if (isVideo && declared.length > 1) {
+      const choices = declared.flatMap(s => {
+        const c = classify(s.src, s.type);
+        if (!c || !('kind' in c) || c.kind !== 'direct' || c.audioOnly) return [];
+        const label = s.getAttribute('size') ?? s.getAttribute('label') ?? s.dataset.quality ?? s.getAttribute('res');
+        return [{ url: s.src, mime: s.type || undefined, height: qualityHeight(label ?? undefined) }];
+      });
+      for (const entry of groupSources(choices)) this.queue({ ...entry, kind: 'direct', source: 'player' });
+    }
     for (const [src, mime] of srcs) {
       if (!/^https?:/i.test(src)) continue;
       const c = classify(src, mime);
@@ -189,8 +221,8 @@ class ContentAgent {
         source: 'dom',
         title: this.isTop ? document.title : undefined,
         duration: isFinite(el.duration) ? el.duration : undefined,
-        width: isVideo ? (el as HTMLVideoElement).videoWidth || undefined : undefined,
-        height: isVideo ? (el as HTMLVideoElement).videoHeight || undefined : undefined,
+        width: isVideo && src === el.currentSrc ? el.videoWidth || undefined : undefined,
+        height: isVideo && src === el.currentSrc ? el.videoHeight || undefined : undefined,
         thumbnail: isVideo && (el as HTMLVideoElement).poster ? (el as HTMLVideoElement).poster : undefined,
         audioOnly: !isVideo,
       });

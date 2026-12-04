@@ -28,7 +28,7 @@
   <img alt="Brave" src="https://img.shields.io/badge/Brave-supported-FB542B?style=flat-square&logo=brave&logoColor=white" />
   <img alt="TypeScript" src="https://img.shields.io/badge/TypeScript-strict-3178C6?style=flat-square&logo=typescript&logoColor=white" />
   <img alt="Svelte 5" src="https://img.shields.io/badge/Svelte-5-FF3E00?style=flat-square&logo=svelte&logoColor=white" />
-  <img alt="Tests" src="https://img.shields.io/badge/tests-70%20passing-3DFFC4?style=flat-square" />
+  <img alt="Test suites" src="https://img.shields.io/badge/tests-unit%20%2B%20browser-3DFFC4?style=flat-square" />
   <img alt="Privacy" src="https://img.shields.io/badge/tracking-none-8B5CF6?style=flat-square" />
 </p>
 
@@ -46,6 +46,8 @@
 ---
 
 ## ✨ Features
+
+**New in 1.2.0.** When a player publishes separate video files for each resolution, Grabbit groups the available qualities into one card. Choose **Best** to save the highest published resolution, even when the player starts at a lower quality. The dial also lets you select a specific rendition. Open the video page to discover these choices.
 
 <table>
   <tr>
@@ -127,6 +129,7 @@ npm run build          # → .output/chrome-mv3
 | Save only the sound | Toggle **Audio only** (saves `.m4a` / `.mp3` / `.opus`) |
 | Download from a player that hides its links | Popup → **More ways to grab** → **Start recording** (optionally **Turbo 8×**) |
 | Paste a direct link | Popup → **More ways to grab** → paste an MP4 / M3U8 / MPD URL |
+| Paste the current video page | Once Grabbit detects the video, paste the open tab’s page URL to select its preferred quality |
 | Watch progress, pause, resume | Open the **Downloads hub** (inbox icon) |
 
 ## 🧠 How it works
@@ -151,6 +154,7 @@ content scripts (every frame)                service worker
 
 - **Adaptive lanes:** additive increase, multiplicative decrease (the idea TCP uses). The engine adds connections while throughput improves and backs off on `429`/`503`, stalls or repeated errors.
 - **Direct files** are split into byte-range chunks and written in place on disk. **Stream segments** go through an in-order write window, so memory stays bounded.
+- **Player quality lists:** Grabbit reads labeled source arrays, numbered alternative URL fields and HTML video sources inside each frame. Signed query strings and trailing slashes are preserved. When a selected source redirects, Grabbit can request its metadata in the original player frame and use the final media response for the download.
 - **Retries** use jittered exponential backoff, honor `Retry-After`, and refresh expired HLS segment tokens by re-fetching the playlist.
 - **Headers:** the page's `Referer`, `Origin` and auth headers are replayed only for that download's hosts, using temporary `declarativeNetRequest` session rules.
 - **Remux:** [Mediabunny](https://github.com/Vanilagy/mediabunny) copies packets (TS→MP4, audio+video→MP4/MKV) and never re-encodes.
@@ -199,6 +203,7 @@ content scripts (every frame)                service worker
 
 **Test coverage** includes:
 - byte-exact ranged downloads and pause/resume
+- an embedded player starting at 480p, with byte-exact checks for the best and manually selected files across a CDN redirect
 - full-length video selection on pages that also load previews and live streams
 - HLS (TS) behind a Referer check, AES-128 decryption, and fMP4 with a separate audio track
 - DASH audio+video merge, audio-only output and WebM
@@ -210,7 +215,7 @@ content scripts (every frame)                service worker
 
 Everything for the Chrome Web Store lives in [`store/`](store/):
 
-- `grabbit-1.1.1-chrome.zip`: the package to upload
+- `grabbit-1.2.0-chrome.zip`: the package to upload
 - `icon-128.png`, five 1280×800 screenshots, and the 440×280 and 1400×560 promo tiles
 - [`LISTING.md`](store/LISTING.md): every dashboard field, ready to paste (description, permission justifications, privacy answers, reviewer test instructions)
 

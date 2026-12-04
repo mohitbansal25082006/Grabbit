@@ -18,6 +18,9 @@ const aac = ['-c:a', 'aac', '-b:a', '128k', '-ac', '2'];
 
 // 1) Direct MP4 (big enough to exercise ranged parallel chunks).
 ff(...src(1280, 720), ...x264('3000k'), ...aac, '-movflags', '+faststart', join(OUT, 'direct.mp4'));
+for (const [width, height] of [[854, 480], [1920, 1080]]) {
+  ff(...src(width, height), '-t', '2', ...x264('1600k'), ...aac, '-movflags', '+faststart', join(OUT, `quality-${height}.mp4`));
+}
 
 // 2) Direct WebM (VP9 + Opus).
 ff(...src(640, 360), '-c:v', 'libvpx-vp9', '-b:v', '600k', '-deadline', 'realtime', '-cpu-used', '8', '-c:a', 'libopus', '-b:a', '96k', join(OUT, 'direct.webm'));

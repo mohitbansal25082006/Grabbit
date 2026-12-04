@@ -6,14 +6,14 @@ Everything you need to publish, in the order the Developer Dashboard asks for it
 
 | File | Upload to |
 |---|---|
-| `grabbit-1.1.1-chrome.zip` | **Package** (the extension itself) |
+| `grabbit-1.2.0-chrome.zip` | **Package** (the extension itself) |
 | `icon-128.png` | Store listing → **Store icon** (128×128) |
 | `screenshots/01-quality-dial.png` … `05-settings.png` | Store listing → **Screenshots** (1280×800, upload in order) |
 | `promo-small-440x280.png` | Store listing → **Small promo tile** |
 | `promo-marquee-1400x560.png` | Store listing → **Marquee promo tile** |
 | `../PRIVACY.md` | Host it and paste its URL as the **Privacy policy URL** |
 
-To regenerate the assets after UI changes: `npm run build && npm run fixtures && npm run store`, then rebuild the package with `npm run zip` (output: `.output/grabbit-1.1.1-chrome.zip`).
+To regenerate the assets after UI changes: `npm run build && npm run fixtures && npm run store`, then rebuild the package with `npm run zip` (output: `.output/grabbit-1.2.0-chrome.zip`).
 
 ---
 
@@ -29,7 +29,7 @@ To regenerate the assets after UI changes: `npm run build && npm run fixtures &&
 
 ## Step 1 — Upload the package
 
-Dashboard → **Items** → **+ New item** → upload `store/grabbit-1.1.1-chrome.zip`.
+Dashboard → **Items** → **+ New item** → upload `store/grabbit-1.2.0-chrome.zip`.
 
 ---
 
@@ -67,6 +67,7 @@ Grabbit finds the videos on the page you're watching and saves them in the quali
 🔎 FINDS THE STREAMS OTHERS MISS
 • Works with both adaptive streaming video and ordinary video and audio files.
 • Catches streams loaded through a site's own player code and embedded players inside frames.
+• Reads labeled player sources and follows media redirects. Choose the highest published quality or a specific resolution while the page keeps playing at its current setting.
 • Groups different sizes of the same video into one card, and filters out ads, previews and tiny clips.
 • Record while playing: for players that hide their video links, Grabbit can record exactly what plays (optional Turbo 8× to finish long videos quickly) and save it as one clean file.
 • Live HLS streams can be recorded with one-click Stop & Save.
@@ -242,10 +243,10 @@ Reviews for extensions with broad host permissions and `webRequest` usually take
 2. `npm run zip` → upload the new `.output/grabbit-<version>-chrome.zip` on the item's **Package** tab → **Submit for review**.
 
 ## Also publishing on Microsoft Edge Add-ons? (optional, free)
-The same ZIP works. Go to https://partner.microsoft.com/dashboard/microsoftedge → create a new extension → upload `grabbit-1.1.1-chrome.zip`, then reuse the description, screenshots, promo tile (use the 440×280 tile; Edge also accepts 1400×560) and privacy policy URL from this document.
+The same ZIP works. Go to https://partner.microsoft.com/dashboard/microsoftedge → create a new extension → upload `grabbit-1.2.0-chrome.zip`, then reuse the description, screenshots, promo tile (use the 440×280 tile; Edge also accepts 1400×560) and privacy policy URL from this document.
 
 ## Pre-submission checklist
-- [x] Manifest V3, version 1.1.1, minimum Chrome 116
+- [x] Manifest V3, version 1.2.0, minimum Chrome 116
 - [x] No remote code, no eval, no analytics
 - [x] Every permission used and justified above
 - [x] YouTube excluded, DRM-protected content refused

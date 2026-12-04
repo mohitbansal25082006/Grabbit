@@ -46,11 +46,15 @@
       const r = await bg<{ items: DetectedMedia[]; tab: TabInfo }>('media.list', { tabId });
       // Keep analyzed info we already have if the list is momentarily behind.
       const prev = new Map(items.map((i) => [i.id, i]));
-      items = r.items.map((i) => (i.info || !prev.get(i.id)?.info ? i : { ...i, info: prev.get(i.id)!.info }));
+      items = r.items.map(i => {
+        const old = prev.get(i.id);
+        return !i.info && old?.info && old.url === i.url && old.resolvedUrl === i.resolvedUrl ? { ...i, info: old.info } : i;
+      });
       tab = r.tab;
       // Follow the best candidate until the user interacts with a card.
       if (!userSelected && r.items.length) {
-        expanded = groups.find((g) => !g.item.drm)?.item.id;
+        const first = groups.find(g => !g.item.drm)?.item;
+        expanded = first?.groupKey ?? first?.id;
       }
       if (!userSelected && !r.items.length && r.tab.mse && !r.tab.drm) toolsOpen = true;
     } catch {
@@ -148,7 +152,7 @@
       await load();
       if (m) {
         userSelected = true;
-        expanded = m.id;
+        expanded = m.groupKey ?? m.id;
       }
     } catch (e) {
       pasteError = e instanceof Error ? e.message : String(e);
@@ -208,14 +212,14 @@
         {/if}
       </div>
     {:else}
-      {#each groups as g (g.item.id)}
+      {#each groups as g (g.item.groupKey ?? g.item.id)}
         <MediaCard
           item={g.item}
           group={g.group}
           settings={settings.value}
-          expanded={expanded === g.item.id}
+          expanded={expanded === (g.item.groupKey ?? g.item.id)}
           jobs={jobs.list}
-          ontoggle={() => { userSelected = true; expanded = expanded === g.item.id ? undefined : g.item.id; }}
+          ontoggle={() => { userSelected = true; const key = g.item.groupKey ?? g.item.id; expanded = expanded === key ? undefined : key; }}
           onanalyzed={onAnalyzed}
         />
       {/each}

@@ -41,6 +41,12 @@ const PAGES = {
     page('Neon Nights — City Walk 1080p', `<video src="/media/direct.mp4" preload="none" controls muted poster="/poster/city.svg"></video>`, '<meta property="og:image" content="/poster/city.svg">'),
   'demo-embed': () => page('Mountain Stories — Live Session', `<iframe src="/page/mseav.html" width="760" height="440" style="border:0" allow="autoplay"></iframe>`, '<meta property="og:image" content="/poster/aurora.svg">'),
   configured: () => page('Configured player', '<iframe src="/page/player-config.html"></iframe>'),
+  qualities: () => page('Player qualities', '<iframe src="/page/quality-player.html" width="720" height="440"></iframe>'),
+  'quality-player': () => page('Direct sources', `<video controls muted preload="metadata" src="/choose/low.mp4/?sig=a%2Fb"></video>
+    <script>const suffix = '.mp4';
+    const player = {video_url: '/choose/low.mp4/?sig=a%2Fb', video_url_text: '480p',
+      video_alt_url: '/choose/mid.mp4/?sig=a%2Fb', video_alt_url_text: '720p HD',
+      video_alt_url2: '/choose/high.mp4/?sig=a%2Fb', video_alt_url2_text: '1080p FHD'};</script>`),
   'player-config': () => page('Player configuration', '<script type="application/json">{"sources":["../media/direct.mp4?first=a%2Fb\\u0026second=c"]}</script>'),
   direct: () => page('Aurora Over The Fjords', `<video src="/media/direct.mp4" controls muted autoplay loop playsinline></video>`),
   webm: () => page('Neon City Walk', `<video src="/media/direct.webm" controls muted autoplay loop></video>`),
@@ -118,7 +124,18 @@ export function startServer(port = 0) {
   let base = '';
   const server = createServer((req, res) => {
     const url = new URL(req.url, 'http://x');
-    const path = url.pathname;
+    let path = url.pathname;
+    const files = { low: 'quality-480.mp4', mid: 'direct.mp4', high: 'quality-1080.mp4' };
+    const choice = path.match(/^\/choose\/(low|mid|high)\.mp4\/$/);
+    if (choice && url.search === '?sig=a%2Fb') {
+      return res.writeHead(302, { location: base.replace('127.0.0.1', 'localhost') + '/delivery?id=' + choice[1] }).end();
+    }
+    if (path === '/delivery') {
+      const id = url.searchParams.get('id');
+      if (req.headers.host !== new URL(base.replace('127.0.0.1', 'localhost')).host ||
+          req.headers.referer !== base + '/' || !Object.hasOwn(files, id)) return res.writeHead(403).end();
+      path = '/media/' + files[id];
+    }
     if (path.startsWith('/page/')) {
       const name = path.slice(6).replace(/\.html$/, '');
       if (!PAGES[name]) return res.writeHead(404).end();

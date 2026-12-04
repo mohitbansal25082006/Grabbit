@@ -2,7 +2,7 @@
 import type { DashManifest, DashRepresentation } from './parsers/dash';
 import type { HlsMaster, HlsMedia } from './parsers/hls';
 import { isClearKey, isHdrRange } from './parsers/hls';
-import type { AudioTrackInfo, CodecPreference, MediaInfo, QualityPreset, SubtitleTrackInfo, VideoVariant } from './types';
+import type { AudioTrackInfo, CodecPreference, DetectedMedia, MediaInfo, QualityPreset, SubtitleTrackInfo, VideoVariant } from './types';
 import { formatBitrate, hash, qualityLabel } from './util';
 
 export type CodecFamily = 'avc' | 'hevc' | 'vp9' | 'av1' | 'vp8' | 'other' | 'unknown';
@@ -46,6 +46,19 @@ export function pickVariant(videos: VideoVariant[], preset: QualityPreset, codec
   const sorted = [...pool].sort(cmp);
   // Under "compatible", don't pick a lesser codec at the same height if an AVC one exists.
   return sorted[0];
+}
+
+export function pickDirectItem(items: DetectedMedia[], preset: QualityPreset, codec: CodecPreference = 'compatible') {
+  const variants = items.filter(i => !i.drm && !i.info?.drm).map(i => ({
+    label: '', ...i.info?.videos[0], id: i.id,
+    height: i.info?.videos[0]?.height ?? i.height, size: i.size ?? i.info?.size,
+  }));
+  if (preset === 'smallest' && variants.some(v => !v.size)) {
+    variants.sort((a, b) => (a.height ?? Infinity) - (b.height ?? Infinity));
+    return items.find(i => i.id === variants[0]?.id);
+  }
+  const selected = pickVariant(variants, preset, codec);
+  return items.find(i => i.id === selected?.id);
 }
 
 export function pickAudio(audios: AudioTrackInfo[], group?: string, lang?: string): AudioTrackInfo | undefined {

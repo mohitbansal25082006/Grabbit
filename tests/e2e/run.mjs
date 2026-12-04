@@ -10,8 +10,8 @@ import { startServer } from './server.mjs';
 
 const ROOT = fileURLToPath(new URL('../../', import.meta.url));
 const EXT = join(ROOT, '.output/chrome-mv3');
-const PROFILE = join(ROOT, 'tests/e2e/.profile');
-const DOWNLOADS = join(ROOT, 'tests/e2e/downloads');
+const PROFILE = join(process.env.GRABBIT_TEST_DIR ?? join(ROOT, 'tests/e2e'), '.profile');
+const DOWNLOADS = join(process.env.GRABBIT_TEST_DIR ?? join(ROOT, 'tests/e2e'), 'downloads');
 const SHOTS = process.env.SHOTS ? `${ROOT}tests/e2e/screenshots` : '';
 const FF = process.env.FFMPEG || ['/tmp/claude-0/ff/ffmpeg'].find(existsSync) || 'ffmpeg';
 const EXEC = process.env.CHROME_PATH || ['/opt/pw-browsers/chromium-1194/chrome-linux/chrome'].find(existsSync) || chromium.executablePath();
@@ -128,6 +128,29 @@ await test('inline player configuration in a frame downloads the signed URL byte
   assert(job.status === 'done', job.error);
   assert(md5(await savedFile(job)) === md5(ROOT + 'tests/fixtures/media/direct.mp4'), 'checksum mismatch');
   await p.close();
+});
+
+await test('player qualities save Best and an explicit choice across a CDN redirect', async () => {
+  const { p, tabId } = await openPage('qualities');
+  try {
+    const { items } = await send('media.list', { tabId });
+    const variants = items.filter(i => i.groupKey?.startsWith('player:'));
+    assert(variants.length === 3 && new Set(variants.map(i => i.groupKey)).size === 1, 'expected one three-quality group');
+    assert(!items.some(i => new URL(i.url).pathname.endsWith('/.mp4')), 'extension-only false positive');
+    for (const [height, file] of [[1080, 'quality-1080.mp4'], [720, 'direct.mp4']]) {
+      const itemId = height === 720 ? variants.find(i => i.height === height)?.id : undefined;
+      const id = await send('quick.grab', { tabId, itemId });
+      const job = await waitJob(id);
+      assert(job.status === 'done', job.error || job.status);
+      assert(job.request.qualityLabel === height + 'p', 'incorrect selected quality');
+      assert(new URL(job.request.url).hostname === 'localhost', 'missing observed CDN destination');
+      assert(md5(await savedFile(job)) === md5(join(ROOT, 'tests/fixtures/media', file)), 'wrong file bytes');
+    }
+    const pastedPage = await send('media.add', { tabId, url: p.url() });
+    assert(pastedPage.height === 1080 && pastedPage.groupKey === variants[0].groupKey, 'current page did not resolve to its best source');
+  } finally {
+    await p.close();
+  }
 });
 
 await test('direct MP4: ranged parallel download is byte-exact', async () => {
